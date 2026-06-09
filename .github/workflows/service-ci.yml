@@ -1,0 +1,131 @@
+name: Service CI
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'services/**'
+      - 'shared/**'
+      - '.github/workflows/service-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/**'
+      - 'shared/**'
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_NOLOGO: true
+
+jobs:
+  detect-changes:
+    name: Detect changed services
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.filter.outputs.changes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            order-service:
+              - 'services/order-service/**'
+              - 'shared/**'
+            catalog-service:
+              - 'services/catalog-service/**'
+              - 'shared/**'
+            inventory-service:
+              - 'services/inventory-service/**'
+              - 'shared/**'
+            payment-service:
+              - 'services/payment-service/**'
+              - 'shared/**'
+            fulfillment-service:
+              - 'services/fulfillment-service/**'
+              - 'shared/**'
+            notification-service:
+              - 'services/notification-service/**'
+              - 'shared/**'
+            review-service:
+              - 'services/review-service/**'
+              - 'shared/**'
+            identity-service:
+              - 'services/identity-service/**'
+              - 'shared/**'
+            analytics-service:
+              - 'services/analytics-service/**'
+              - 'shared/**'
+
+  build-and-test:
+    name: Build & Test - ${{ matrix.service }}
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.services != '[]' }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.detect-changes.outputs.services) }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET ${{ env.DOTNET_VERSION }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: ${{ runner.os }}-nuget-
+
+      - name: Find API project
+        id: find-project
+        run: |
+          API_PROJ=$(find services/${{ matrix.service }}/src -name "*.Api.csproj" | head -1)
+          echo "api_project=${API_PROJ}" >> $GITHUB_OUTPUT
+
+      - name: Restore dependencies
+        run: dotnet restore "${{ steps.find-project.outputs.api_project }}"
+
+      - name: Build
+        run: dotnet build "${{ steps.find-project.outputs.api_project }}" --no-restore --configuration Release
+
+      - name: Run unit tests
+        id: unit-tests
+        run: |
+          UNIT_TEST_DIR="services/${{ matrix.service }}/tests"
+          if [ -d "$UNIT_TEST_DIR" ]; then
+            find "$UNIT_TEST_DIR" -name "*UnitTests.csproj" | while read proj; do
+              dotnet test "$proj" \
+                --no-restore \
+                --configuration Release \
+                --logger "trx;LogFileName=unit-tests.trx" \
+                --collect:"XPlat Code Coverage" \
+                --results-directory ./test-results/${{ matrix.service }}/unit
+            done
+          else
+            echo "No unit tests directory found, skipping."
+          fi
+
+      - name: Publish test results
+        uses: dorny/test-reporter@v1
+        if: always()
+        with:
+          name: Unit Tests - ${{ matrix.service }}
+          path: test-results/${{ matrix.service }}/unit/*.trx
+          reporter: dotnet-trx
+          fail-on-error: false
+
+      - name: Build Docker image (validation only)
+        run: |
+          docker build \
+            -f services/${{ matrix.service }}/Dockerfile \
+            --target build \
+            -t ${{ matrix.service }}:ci-check \
+            .

@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(docker compose *)",
+      "Bash(docker build *)",
+      "Bash(find /Users/Shared/Garmin/prj/mrn/QuickBiteAll/QuickBite/frontend/src -type f \\\\\\( -name \"*.tsx\" -o -name \"*.ts\" -o -name \"*.css\" \\\\\\) | sort)",
+      "Read(//Users/Shared/Garmin/prj/mrn/QuickBiteAll/QuickBite/frontend/src/**)",
+      "Bash(ls -la /Users/Shared/Garmin/prj/mrn/QuickBiteAll/QuickBite/frontend/public/ 2>/dev/null || echo \"No public directory\")",
+      "Read(//Users/Shared/Garmin/prj/mrn/QuickBiteAll/QuickBite/frontend/**)",
+      "Bash(docker exec *)"
+    ]
+  }
+}

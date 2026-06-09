@@ -1,0 +1,129 @@
+name: Service Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/**'
+      - 'shared/**'
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
+  IMAGE_TAG: ${{ github.sha }}
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.filter.outputs.changes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            order-service:
+              - 'services/order-service/**'
+              - 'shared/**'
+            catalog-service:
+              - 'services/catalog-service/**'
+              - 'shared/**'
+            inventory-service:
+              - 'services/inventory-service/**'
+              - 'shared/**'
+            payment-service:
+              - 'services/payment-service/**'
+              - 'shared/**'
+            fulfillment-service:
+              - 'services/fulfillment-service/**'
+              - 'shared/**'
+            notification-service:
+              - 'services/notification-service/**'
+              - 'shared/**'
+            review-service:
+              - 'services/review-service/**'
+              - 'shared/**'
+            identity-service:
+              - 'services/identity-service/**'
+              - 'shared/**'
+            analytics-service:
+              - 'services/analytics-service/**'
+              - 'shared/**'
+
+  build-push-deploy:
+    name: Build, Push & Deploy - ${{ matrix.service }}
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.services != '[]' }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.detect-changes.outputs.services) }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/github-actions-truemarketplace
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set ECR repository name
+        id: ecr-repo
+        run: echo "repo=truemarketplace/${{ matrix.service }}" >> $GITHUB_OUTPUT
+
+      - name: Build & push Docker image
+        run: |
+          IMAGE_URI="${ECR_REGISTRY}/${{ steps.ecr-repo.outputs.repo }}:${IMAGE_TAG}"
+          LATEST_URI="${ECR_REGISTRY}/${{ steps.ecr-repo.outputs.repo }}:latest"
+
+          docker build \
+            -f services/${{ matrix.service }}/Dockerfile \
+            -t "$IMAGE_URI" \
+            -t "$LATEST_URI" \
+            .
+
+          docker push "$IMAGE_URI"
+          docker push "$LATEST_URI"
+
+          echo "image_uri=${IMAGE_URI}" >> $GITHUB_OUTPUT
+        id: build-push
+
+      - name: Download task definition
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "tm-prod-${{ matrix.service }}" \
+            --query taskDefinition \
+            > task-def.json
+
+      - name: Update image in task definition
+        id: task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-def.json
+          container-name: ${{ matrix.service }}
+          image: ${{ steps.build-push.outputs.image_uri }}
+
+      - name: Deploy to ECS
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+        with:
+          task-definition: ${{ steps.task-def.outputs.task-definition }}
+          service: ${{ matrix.service }}
+          cluster: tm-prod-cluster
+          wait-for-service-stability: true
+
+      - name: Notify deployment success
+        if: success()
+        run: |
+          echo "Successfully deployed ${{ matrix.service }} with image ${IMAGE_TAG}"

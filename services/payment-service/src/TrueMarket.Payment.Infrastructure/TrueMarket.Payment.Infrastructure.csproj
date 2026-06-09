@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.6" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.4" />
+    <PackageReference Include="Stripe.net" Version="45.7.0" />
+    <PackageReference Include="MassTransit" Version="8.2.3" />
+    <PackageReference Include="MassTransit.Kafka" Version="8.2.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TrueMarket.Payment.Application\TrueMarket.Payment.Application.csproj" />
+    <ProjectReference Include="..\..\..\..\..\..\shared\TrueMarket.Contracts\TrueMarket.Contracts.csproj" />
+  </ItemGroup>
+</Project>

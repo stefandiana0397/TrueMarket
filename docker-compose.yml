@@ -1,0 +1,395 @@
+version: "3.9"
+
+networks:
+  truemarketplace:
+    driver: bridge
+
+volumes:
+  postgres_identity:
+  postgres_catalog:
+  postgres_inventory:
+  postgres_order:
+  postgres_payment:
+  postgres_fulfillment:
+  postgres_review:
+  localstack_data:
+  kafka_data:
+
+services:
+  # ── Infrastructure ──────────────────────────────────────────────────────────
+
+  localstack:
+    image: localstack/localstack:3.4
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: s3,ses,secretsmanager,cognito-idp,sqs,sns
+      DEFAULT_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+      PERSISTENCE: 1
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - truemarketplace
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.7.0
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - truemarketplace
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  redis:
+    image: redis:7.2-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass localredis
+    networks:
+      - truemarketplace
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "localredis", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── Databases ────────────────────────────────────────────────────────────────
+
+  postgres-identity:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: identity
+      POSTGRES_USER: identity
+      POSTGRES_PASSWORD: identity_pass
+    ports:
+      - "5441:5432"
+    volumes:
+      - postgres_identity:/var/lib/postgresql/data
+    networks:
+      - truemarketplace
+
+  postgres-catalog:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: catalog
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD: catalog_pass
+    ports:
+      - "5442:5432"
+    volumes:
+      - postgres_catalog:/var/lib/postgresql/data
+    networks:
+      - truemarketplace
+
+  postgres-inventory:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: inventory
+      POSTGRES_USER: inventory
+      POSTGRES_PASSWORD: inventory_pass
+    ports:
+      - "5443:5432"
+    volumes:
+      - postgres_inventory:/var/lib/postgresql/data
+    networks:
+      - truemarketplace
+
+  postgres-order:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders_pass
+    ports:
+      - "5444:5432"
+    volumes:
+      - postgres_order:/var/lib/postgresql/data
+    networks:
+      - truemarketplace
+
+  postgres-payment:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments_pass
+    ports:
+      - "5445:5432"
+    volumes:
+      - postgres_payment:/var/lib/postgresql/data
+    networks:
+      - truemarketplace
+
+  postgres-fulfillment:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: fulfillment
+      POSTGRES_USER: fulfillment
+      POSTGRES_PASSWORD: fulfillment_pass
+    ports:
+      - "5446:5432"
+    volumes:
+      - postgres_fulfillment:/var/lib/postgresql/data
+    networks:
+      - truemarketplace
+
+  postgres-review:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: reviews
+      POSTGRES_USER: reviews
+      POSTGRES_PASSWORD: reviews_pass
+    ports:
+      - "5447:5432"
+    volumes:
+      - postgres_review:/var/lib/postgresql/data
+    networks:
+      - truemarketplace
+
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: TrueM@rk3t!
+      plugins.security.disabled: "true"
+    ports:
+      - "9200:9200"
+    networks:
+      - truemarketplace
+
+  # ── Services ─────────────────────────────────────────────────────────────────
+
+  identity-service:
+    build:
+      context: .
+      dockerfile: services/identity-service/Dockerfile
+    ports:
+      - "5001:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres-identity;Database=identity;Username=identity;Password=identity_pass"
+      Kafka__BootstrapServers: kafka:9092
+      AWS__Region: us-east-1
+      AWS__ServiceURL: http://localstack:4566
+    depends_on:
+      postgres-identity:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  catalog-service:
+    build:
+      context: .
+      dockerfile: services/catalog-service/Dockerfile
+    ports:
+      - "5002:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres-catalog;Database=catalog;Username=catalog;Password=catalog_pass"
+      Kafka__BootstrapServers: kafka:9092
+      OpenSearch__Endpoint: http://opensearch:9200
+      AWS__Region: us-east-1
+      AWS__ServiceURL: http://localstack:4566
+    depends_on:
+      postgres-catalog:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      opensearch:
+        condition: service_started
+    networks:
+      - truemarketplace
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: services/inventory-service/Dockerfile
+    ports:
+      - "5003:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres-inventory;Database=inventory;Username=inventory;Password=inventory_pass"
+      Kafka__BootstrapServers: kafka:9092
+      Redis__ConnectionString: "redis:6379,password=localredis"
+      AWS__Region: us-east-1
+    depends_on:
+      postgres-inventory:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  order-service:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    ports:
+      - "5004:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres-order;Database=orders;Username=orders;Password=orders_pass"
+      Kafka__BootstrapServers: kafka:9092
+      AWS__Region: us-east-1
+    depends_on:
+      postgres-order:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+    ports:
+      - "5005:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres-payment;Database=payments;Username=payments;Password=payments_pass"
+      Kafka__BootstrapServers: kafka:9092
+      Stripe__SecretKey: sk_test_placeholder
+      Stripe__WebhookSecret: whsec_placeholder
+      AWS__Region: us-east-1
+    depends_on:
+      postgres-payment:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  fulfillment-service:
+    build:
+      context: .
+      dockerfile: services/fulfillment-service/Dockerfile
+    ports:
+      - "5006:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres-fulfillment;Database=fulfillment;Username=fulfillment;Password=fulfillment_pass"
+      Kafka__BootstrapServers: kafka:9092
+      AWS__Region: us-east-1
+    depends_on:
+      postgres-fulfillment:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    ports:
+      - "5007:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Kafka__BootstrapServers: kafka:9092
+      AWS__Region: us-east-1
+      AWS__ServiceURL: http://localstack:4566
+      Ses__FromAddress: noreply@truemarketplace.local
+    depends_on:
+      kafka:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  review-service:
+    build:
+      context: .
+      dockerfile: services/review-service/Dockerfile
+    ports:
+      - "5008:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres-review;Database=reviews;Username=reviews;Password=reviews_pass"
+      Kafka__BootstrapServers: kafka:9092
+      AWS__Region: us-east-1
+    depends_on:
+      postgres-review:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  analytics-service:
+    build:
+      context: .
+      dockerfile: services/analytics-service/Dockerfile
+    ports:
+      - "5009:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Kafka__BootstrapServers: kafka:9092
+      AWS__Region: us-east-1
+      AWS__ServiceURL: http://localstack:4566
+      S3__BucketName: truemarketplace-events-local
+    depends_on:
+      kafka:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+    networks:
+      - truemarketplace
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:80"
+    environment:
+      VITE_API_BASE_URL: http://localhost:4566
+      VITE_COGNITO_REGION: us-east-1
+    networks:
+      - truemarketplace

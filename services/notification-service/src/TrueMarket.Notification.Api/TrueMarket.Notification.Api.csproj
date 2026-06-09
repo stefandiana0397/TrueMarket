@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Serilog.AspNetCore" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TrueMarket.Notification.Application\TrueMarket.Notification.Application.csproj" />
+    <ProjectReference Include="..\TrueMarket.Notification.Infrastructure\TrueMarket.Notification.Infrastructure.csproj" />
+    <ProjectReference Include="../../../../../../shared/TrueMarket.Contracts/TrueMarket.Contracts.csproj" />
+  </ItemGroup>
+</Project>
